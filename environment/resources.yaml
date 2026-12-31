@@ -1,7 +1,7 @@
 # Resource manifest for scientific-imrad-manuscript-studio
 skill:
   name: scientific-imrad-manuscript-studio
-  version: "2.0.0"
+  version: "4.5.0"
   entry: SKILL.md
 
 runtime:
@@ -12,11 +12,11 @@ runtime:
     - pypdf
     - python-docx
     - openpyxl
-  notes: "Clean-room OOP drafting studio; all optional document extractors are guarded with try/except ImportError and pure-stdlib fallbacks."
+  notes: "Clean-room Paradigm-1 split-turn OOP drafting studio; all optional document extractors are guarded with try/except ImportError and pure-stdlib fallbacks."
 
 bundled:
   scripts:
-    - scripts/run_skill_safe.py
+    - scripts/run_skill.py
     - scripts/imrad_draft_studio/__init__.py
     - scripts/imrad_draft_studio/source_intake.py
     - scripts/imrad_draft_studio/grounding_auditor.py
@@ -30,13 +30,25 @@ io:
   input_dir: /input
   work_dir: /app/work
   output_dir: /app/output
+  work_artifacts:
+    - /app/work/imrad_index.md
+    - /app/work/imrad_chunk_01.md
+    - /app/work/imrad_state.json
+    - /app/work/imrad_turn1_baseline.json
+    - /app/work/imrad_struct_payload.json
+    - /app/work/imrad_evidence_map.json
+    - /app/work/imrad_manuscript_draft.md
   deliverables:
     - paper.md
     - paper.json
     - result.json
   constraints:
+    dossier_chunk_max_bytes: 6000
+    single_write_file_max_bytes: 10500
+    json_payload_target_max_bytes: 6500
+    manuscript_part_target_max_bytes: 8500
     result_json_max_bytes: 19500
-    stdout_max_bytes: 2000
+    stdout_max_bytes: 1480
     offline_only: true
     pdf_renderer_probing: false
     symlinks: false

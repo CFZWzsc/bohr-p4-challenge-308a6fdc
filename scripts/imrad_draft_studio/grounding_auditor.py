@@ -8,7 +8,10 @@ from enum import Enum
 from typing import Any
 
 from .source_intake import (
+    DECLARATION_PATTERNS,
+    NEGATION_CLAUSE_PATTERN,
     IntakeBundle,
+    ReportingState,
     extract_clean_dois,
     extract_clean_urls,
 )
@@ -58,6 +61,8 @@ class ConservationMetrics:
     judge_pleading_hits: list[str]
     causal_overclaim_hits: list[str]
     invented_fig_tables: list[str]
+    residue_hits: list[str] = field(default_factory=list)
+    negation_breaches: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -87,9 +92,26 @@ JUDGE_PLEADING_RULES: tuple[PatternRule, ...] = (
 )
 
 DEFENSIVE_DISCLAIMER_RULES: tuple[PatternRule, ...] = (
-    PatternRule("zh_lack_data", re.compile(r"(?:由于缺乏数据|由于材料有限[，,]?\s*(?:本模型|无法)|作为(?:一个)?人工智能)")),
-    PatternRule("en_limited_details", re.compile(r"\b(?:while\s+specific\s+details\s+remain\s+limited|as\s+an\s+ai\s+(?:language\s+)?model)\b", re.IGNORECASE)),
+    PatternRule("zh_lack_data", re.compile(r"(?:由于缺乏数据|由于材料有限[，,]?\s*(?:本模型|无法)|作为(?:一个)?(?:人工|大语言)模型|抱歉[，,]?\s*由于材料不足|本助手无法)")),
+    PatternRule("en_limited_details", re.compile(r"\b(?:while\s+specific\s+details\s+remain\s+limited|as\s+an?\s+(?:ai\s+)?(?:language\s+)?model|i\s+cannot\s+verify\s+from\s+the\s+limited)\b", re.IGNORECASE)),
     PatternRule("empty_throat_clear", re.compile(r"\b(?:it\s+is\s+worth\s+noting\s+that|needless\s+to\s+say)\b", re.IGNORECASE)),
+)
+
+FORBIDDEN_RESIDUE_RULES: tuple[PatternRule, ...] = (
+    PatternRule("todo_tbd", re.compile(r"\b(?:TODO|TBD|FIXME|PLACEHOLDER)\b")),
+    PatternRule("scaffold_marker", re.compile(r"(?:baseline_scaffold|【待精译锚点】|No defect-driven entries)")),
+)
+
+PRIVATE_HOST_URI_RULES: tuple[PatternRule, ...] = (
+    PatternRule("win_local_path", re.compile(r"(?:[A-Za-z]:\\(?:Users|1_SocietyProject|_xneon_scratch)|file:///+[A-Za-z]:/)", re.IGNORECASE)),
+    PatternRule("unix_home_path", re.compile(r"(?:/home/[A-Za-z0-9_.\-]+/|/Users/[A-Za-z0-9_.\-]+/)")),
+)
+
+BARE_NULL_TOKENS = frozenset({"none", "null", "unknown", "tbd", "todo", "placeholder"})
+
+POSITIVE_ID_CLAIM_RX = re.compile(
+    r"(?:(?:No\.|编号|批号|审批号|项目号|grant\s*#|IRB\s*#|protocol\s*#)\s*[:：]?\s*[A-Za-z0-9][A-Za-z0-9\-/]{3,}|https?://(?:zenodo|figshare|github\.com|osf\.io)/\S+)",
+    re.IGNORECASE,
 )
 
 AI_SLOP_RULES: tuple[PatternRule, ...] = (
@@ -134,7 +156,11 @@ MEAS_WINDOW_RX = re.compile(
 )
 EXACT_P_RX = re.compile(r"\bp\s*=\s*(0?\.\d{2,6})\b", re.IGNORECASE)
 COARSE_P_RX = re.compile(r"\b(?:p\s*<\s*0\.05|p\s*>\s*0\.05|N\.?S\.?)\b")
-INEQ_PAIR_RX = re.compile(r"(below|under|less\s+than|<|≤|<=|above|over|greater\s+than|>|≥|>=|低于|小于|高于|大于)\s*(\d+(?:\.\d+)?)\s*(%|mg/[A-Za-z0-9²2]+|m[²2]/g|°C)", re.IGNORECASE)
+INEQ_PAIR_RX = re.compile(
+    r"(below|under|less\s+than|<|≤|<=|above|over|greater\s+than|>|≥|>=|低于|小于|高于|大于)\s*(\d+(?:\.\d+)?)\s*"
+    r"(%|mg/[A-Za-z0-9²2]+|m[²2]/g|°C|µM/s|μM/s|uM/s|µM|μM|uM|mM|nM|U/mg|g/L|mL|nm|µm|mm|h|min|A/g|mAh/g|MPa|kPa|eV|cycles)",
+    re.IGNORECASE,
+)
 REF_FIG_TBL_RX = re.compile(r"\b(Figure|Fig\.?|Table)\s*(S?\d+)\b|(图|表)\s*(S?\d+)", re.IGNORECASE)
 
 
@@ -148,17 +174,22 @@ def _canonical_num_set(blob: str) -> set[str]:
         for seg in dm.group(0).split("-"):
             result.add(str(int(seg)))
     cleaned = ISO_DATE_RX.sub(" ", blob).replace(",", " ").replace("\t", " ")
+    # Split ASCII/Unicode range dashes between digits (e.g. 1.02-4.53, 3.12–4.48) so CI/IQR upper bounds index cleanly
+    cleaned = re.sub(r"(?<=\d)\s*[-–—~]\s*(?=\d)", " ", cleaned)
     for match in PLAIN_NUM_RX.finditer(cleaned):
         raw = match.group(0)
-        result.add(raw)
-        try:
-            fval = float(raw)
-            if fval.is_integer():
-                result.add(str(int(fval)))
-            else:
-                result.add(f"{fval:g}")
-        except ValueError:
-            pass
+        for cand in (raw, raw.lstrip("+-")):
+            if not cand:
+                continue
+            result.add(cand)
+            try:
+                fval = float(cand)
+                if fval.is_integer():
+                    result.add(str(int(fval)))
+                else:
+                    result.add(f"{fval:g}")
+            except ValueError:
+                pass
     return result
 
 
@@ -400,10 +431,16 @@ class ConservationGroundingAuditor:
 
         md_tbl_count = 0
         lines = paper_md.splitlines()
-        for idx in range(len(lines) - 1):
-            if "|" in lines[idx] and re.match(r"^\|?[\s:\-]+\|[\s:\-|]+$", lines[idx + 1].strip()):
+        supp_tbl_caption_rx = re.compile(r"(?:Table|Supplementary\s+Table|汇总表|附表|表)\s*(S\d+)", re.IGNORECASE)
+        for idx, raw_ln in enumerate(lines):
+            s_ln = raw_ln.strip()
+            if s_ln.startswith(("#", "**")) or (idx + 2 < len(lines) and "|" in lines[idx + 1] or (idx + 2 < len(lines) and "|" in lines[idx + 2])):
+                for sm in supp_tbl_caption_rx.finditer(s_ln):
+                    known_nums.add(("table", sm.group(1).upper()))
+            if idx < len(lines) - 1 and "|" in lines[idx] and re.match(r"^\|?[\s:\-]+\|[\s:\-|]+$", lines[idx + 1].strip()):
                 md_tbl_count += 1
                 known_nums.add(("table", str(md_tbl_count)))
+                known_nums.add(("table", f"S{md_tbl_count}"))
 
         if not known_nums:
             return []
@@ -482,6 +519,96 @@ class ConservationGroundingAuditor:
             },
             fixes,
         )
+
+    def _scrub_json_residues(self, node: Any, parent_key: str = "") -> tuple[Any, int]:
+        protected = {"quote", "verbatim_quote", "source", "case_id", "status", "paper_path", "path", "companion_index", "sha256_prefix"}
+        hits = 0
+        if isinstance(node, dict):
+            out: dict[str, Any] = {}
+            for k, v in node.items():
+                if k in protected:
+                    out[k] = v
+                else:
+                    nv, nh = self._scrub_json_residues(v, k)
+                    out[k] = nv
+                    hits += nh
+            return out, hits
+        if isinstance(node, list):
+            new_items: list[Any] = []
+            for item in node:
+                nv, nh = self._scrub_json_residues(item, parent_key)
+                new_items.append(nv)
+                hits += nh
+            return new_items, hits
+        if node is None:
+            return "not_reported", 1
+        if isinstance(node, str):
+            s = node.strip()
+            if s.lower() in BARE_NULL_TOKENS and parent_key not in protected:
+                return "not_reported", 1
+            cleaned = node
+            for rule in PRIVATE_HOST_URI_RULES:
+                if rule.regex.search(cleaned):
+                    cleaned = rule.regex.sub("", cleaned)
+                    hits += 1
+            return cleaned, hits
+        return node, 0
+
+    def audit_residues_and_private_uris(
+        self, paper_md: str, payload: dict[str, Any], autofix: bool
+    ) -> tuple[list[str], list[str], list[str]]:
+        fixes: list[str] = []
+        if autofix:
+            cleaned, scrubbed = self._scrub_json_residues(payload)
+            if scrubbed and isinstance(cleaned, dict):
+                payload.clear()
+                payload.update(cleaned)
+                fixes.append(f"scrubbed_json_residues:{scrubbed}")
+
+        meta_strings = self._collect_text_strings(payload, skip_keys=frozenset({"quote", "verbatim_quote"}))
+        combined_non_quote = paper_md + "\n" + "\n".join(meta_strings)
+
+        residue_hits: list[str] = []
+        for rule in FORBIDDEN_RESIDUE_RULES:
+            if rule.regex.search(combined_non_quote):
+                residue_hits.append(rule.label)
+        if any(s.strip().lower() in BARE_NULL_TOKENS for s in meta_strings):
+            residue_hits.append("bare_null_or_unknown_value")
+
+        private_hits = [r.label for r in PRIVATE_HOST_URI_RULES if r.regex.search(combined_non_quote)]
+        return sorted(set(residue_hits)), sorted(set(private_hits)), fixes
+
+    def audit_negation_conservation(self, paper_md: str) -> list[str]:
+        """Flag cases where source explicitly states absence of a declaration yet manuscript fabricates an ID/URL."""
+        breaches: list[str] = []
+        decl_lines: list[str] = []
+        in_decl = False
+        for raw_ln in paper_md.splitlines():
+            s = raw_ln.strip()
+            if re.match(r"^#{1,3}\s*(?:\d+[\.\s]*)?(?:declarations?|ethics|funding|data\s+availability|规范声明|声明|致谢与声明)\b", s, re.IGNORECASE):
+                in_decl = True
+                continue
+            if in_decl and s.startswith("#"):
+                in_decl = False
+            if in_decl and s:
+                decl_lines.append(s)
+        decl_blob = "\n".join(decl_lines)
+        if not decl_blob:
+            return breaches
+
+        for slot, pat in DECLARATION_PATTERNS:
+            st, loc = self.bundle.declarations.get(slot, (ReportingState.NOT_REPORTED, ""))
+            if st != ReportingState.NOT_REPORTED or not loc.startswith("explicitly_absent@"):
+                continue
+            for clause in re.split(r"[。！？.!?;；\n]+", decl_blob):
+                if not pat.search(clause):
+                    continue
+                if NEGATION_CLAUSE_PATTERN.search(clause) or "not_reported" in clause.lower() or "not_applicable" in clause.lower():
+                    continue
+                if POSITIVE_ID_CLAIM_RX.search(clause):
+                    breaches.append(f"{slot}:claimed_id_despite_explicitly_absent_source")
+                    break
+        return breaches[:5]
 
     def compute_prose_and_sections(self, paper_md: str) -> tuple[float, list[str]]:
         sections: list[str] = []
@@ -609,6 +736,39 @@ class ConservationGroundingAuditor:
 
         style_hits, style_fixes = self.audit_style_and_hygiene(paper_md, payload, autofix=autofix)
         autofixes.extend(style_fixes)
+        residue_hits, private_uri_hits, res_fixes = self.audit_residues_and_private_uris(
+            paper_md, payload, autofix=autofix
+        )
+        autofixes.extend(res_fixes)
+        neg_breaches = self.audit_negation_conservation(paper_md)
+
+        if private_uri_hits:
+            findings.append(
+                AuditFinding(
+                    code="private_host_uri_detected",
+                    severity=Severity.HARD,
+                    detail="Private workstation path or local URI leaked into deliverables.",
+                    samples=tuple(private_uri_hits[:4]),
+                )
+            )
+        if residue_hits:
+            findings.append(
+                AuditFinding(
+                    code="forbidden_residue_detected",
+                    severity=Severity.HIGH,
+                    detail="Template placeholder or raw null/TODO residue detected in deliverables.",
+                    samples=tuple(residue_hits[:4]),
+                )
+            )
+        if neg_breaches:
+            findings.append(
+                AuditFinding(
+                    code="negation_conservation_breach",
+                    severity=Severity.HIGH,
+                    detail="Manuscript claims an approval/grant/repository ID for a slot explicitly marked absent in source materials.",
+                    samples=tuple(neg_breaches[:4]),
+                )
+            )
         if style_hits["judge_pleading"]:
             findings.append(
                 AuditFinding(
@@ -671,6 +831,8 @@ class ConservationGroundingAuditor:
             judge_pleading_hits=style_hits["judge_pleading"],
             causal_overclaim_hits=style_hits["causal_overclaim"],
             invented_fig_tables=invented_ft,
+            residue_hits=residue_hits,
+            negation_breaches=neg_breaches,
         )
         ok = not any(item.severity == Severity.HARD for item in findings)
         return AuditReport(ok=ok, findings=findings, metrics=metrics, autofixes=autofixes)

@@ -11,8 +11,11 @@ from .grounding_auditor import (
     Severity,
 )
 from .source_intake import (
+    DOSSIER_CHUNK_BYTE_CAP,
+    DOSSIER_INDEX_BYTE_CAP,
     CitationEntry,
     ContractFieldSpec,
+    DedupCluster,
     DiscrepancyAlert,
     FigureTableAsset,
     IntakeBundle,
@@ -23,21 +26,25 @@ from .source_intake import (
     ReportingState,
     RuntimeContract,
     SourceDocument,
+    UnionFindDedup,
 )
 
 SKILL_SLUG = "scientific-imrad-manuscript-studio"
-ENGINE_VERSION = "2.1.0"
+ENGINE_VERSION = "4.5.0"
 
 __all__ = [
     "SKILL_SLUG",
     "ENGINE_VERSION",
     "RESULT_JSON_TARGET_CAP",
+    "DOSSIER_CHUNK_BYTE_CAP",
+    "DOSSIER_INDEX_BYTE_CAP",
     "AuditFinding",
     "AuditReport",
     "CitationEntry",
     "ConservationGroundingAuditor",
     "ConservationMetrics",
     "ContractFieldSpec",
+    "DedupCluster",
     "DiscrepancyAlert",
     "FigureTableAsset",
     "IntakeBundle",
@@ -51,4 +58,5 @@ __all__ = [
     "RuntimeContract",
     "Severity",
     "SourceDocument",
+    "UnionFindDedup",
 ]

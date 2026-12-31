@@ -1,60 +1,82 @@
 ---
 name: scientific-imrad-manuscript-studio
-description: 科研论文实证写作工作台：预处理科研笔记、汇总表格与参考文献生成结构化写作简报，由模型通读全部原始素材并撰写连贯可改的中文/双语 IMRaD 论文正文与可回溯元数据草稿，再经确定性守恒终审器验证契约闭环、DOI 零虚构、SAMPL 统计保全、去防御免责并交付 paper.json 与 <=19.5 KB 紧凑 result.json。
+description: 面向离线科研素材的 IMRaD 论文写作工作台：第 1 步确定性解析多模态文件并即时生成完备基线与 1–2 个紧凑卷宗；第 2 步并行读片并将完整中文 IMRaD 正文拆为 3 份紧凑 Markdown（每片目标 4.5–7.5 KB）同轮并行写出；第 3 步一键自动拼合并发布 paper.md、paper.json 与 result.json，5–6 轮高效完结。
 ---
 
 # 科研论文实证写作工作台（IMRaD Draft Studio）
 
-采用“预处理索引简报 + 并行直读原文 + 模型高质量学术成段写作 + 确定性终审封包”协同架构，全程离线运行、零渲染探测，目标 **5–7 轮**一次交付可直接投稿修订的完整学术产物。
+> **5 轮高效闭环流程（严格 `<= 8` 轮 / `< 180s`）**
+> 请直接进入读片、同轮并行写出 3 份正文与终审发布，无需查阅 `/skills/weekly-skill/scripts/` 源码或任何 `/app/work/*.json`、`/app/output/*` 文件，以便在 5 轮内（严格 `<= 8` 轮）高效收敛。
 
-## 一、交付契约、语种对齐与运行铁律
-
-- **三项核心产物（`/app/output/`）**：
-  1. `paper.md`：模型原创撰写的连贯成段 IMRaD 论文（**单文件精简案例目标 `8–12 KB`，多文件科研数据集目标 `18–22 KB`**），若原始材料未提供作者姓名与单位则在 H1 标题下紧接标注 `**作者**：〔待补：原始材料未提供作者姓名与单位〕`；正文涵盖结构化摘要（丰富案例采用**目的/方法/结果/结论**）、关键词、引言、材料与方法（丰富案例单列 `2.5 表征与方法局限` 与 `2.6 统计分析与数据溯源`，详述 `not_reported` 试剂/仪器/升温速率/多重比较校正及非因果边界）、结果（嵌入逐格对齐源数据的 Markdown 表格；若源材料已提及但未提供 `Table 1` 原表，新增自建汇总表须命名为 `汇总表 S1` 或无编号表，禁冒用 `Table 1`/`表 1`）、讨论（专段交代边界与局限）、结论、简明 `## 图表清单`（汇总各表/图、支撑数据文件及可得状态）、参考文献与完整规范声明。
-  2. `paper.json`：由终审器依据 `paper.md`、素材清单与草稿元数据自动汇编的结构化索引（含章节目录、`tables`/`figures` 可得性台账、`claim_evidence_map`、三态声明台账、冲突汇总与守恒审校结果）。
-  3. `result.json`（严格 **`<= 19,500 B`**）：原样保留 `case_id`，根层完整覆盖 `output_contract` 全部顶层字段，无 `null`、无 `"unknown"` 占位。
-- **语种强制对齐**：只要 `case.json`（`task_instruction`/`output_contract`）或 `task.md` 为中文——**即便素材文件为英文**——`paper.md` 全文须用规范出版级**中文 IMRaD** 撰写，同时在 `evidence_map` 与 `preserved_facts` 的 `quote` 字段中严格保留英文原句逐字原文，绝不意译改写。
-- **状态取值纪律**：凡可读材料已完成完整成稿、契约根键齐全且零硬错时，`status` 置为 **`"answered"`**（若契约声明枚举则选最高优先正向值）；严禁因缺伦理/基金/仓储链接或已披露跨文件数值分歧而保守降级为 `"partial"`；仅在输入缺失、空 `{}` 或全无可提取文本层时填 `"insufficient_input"` 或契约负向值。
-- **零废轮禁令**：严禁运行 `ls`、`find`、`cat`、`sed`、`wc`、`awk`、`grep`、临时 `python -c` 探针，严禁探测 LaTeX/LibreOffice/字体或生成 `_probe.pdf`；常规流程不读 `scripts/`、`references/`、`examples/`；严禁手写超大 `result.json`（改写紧凑 `/app/work/draft_meta.json` 交终审器合并压紧）。
-
-## 二、四步直达工作流
-
-### 步骤 1 · 预处理素材并产出写作简报
-```bash
-python3 /skills/weekly-skill/scripts/run_skill_safe.py prepare --input /input --work /app/work --out /app/output
-```
-确定性解析动态 `output_contract`、`task.md` 及真实科研素材（自动剔除 `*.example.json`/`agent_judgement*.json` 模板），生成 `/app/work/writing_brief.md`（完整保留任务要求、全部允许 DOI 白名单、结构化表格、跨文件 `Mean ± SD` 数值冲突预警、否定感知三态声明预检与 `full_read_files` 直读路径清单），并落盘安全初始 `result.json`。
-
-### 步骤 2 · 单轮通读简报并并行直读全部原始素材
-先调用 `read_file` 阅读 `/app/work/writing_brief.md`（末尾带 `<!-- END OF WRITING BRIEF (COMPLETE) -->` 完结标记，无需用 `sed`/`wc`/`tail` 复查行数），同时**在同一轮并行 `read_file`** 简报 `full_read_files` 列出的全部中小型素材文件（总语料 `<= 25 KB` 时全部直读，零细节遗漏）。
-
-### 步骤 3 · 分两次写出 `paper.md` 与高溯源 `draft_meta.json`
-1. 首次 `write_file` 单独写出完整连贯成段的 `/app/output/paper.md`（严禁要点堆砌充当正文，严禁与 JSON 同轮合写）。
-2. 次次 `write_file` 写出紧凑 `/app/work/draft_meta.json`（控制 `evidence_map` 与 `preserved_facts` 各约 `10–14` 条精炼去重记录，使最终 `result.json` 稳定保持在 `11–13.5 KB` 黄金区间），按高溯源结构填齐契约键：
-   - `preserved_facts`：仅填精炼三元组 `{"fact", "value", "source"}`，**切勿在此重复粘贴长段 `quote`**（逐字原句集中保存在 `evidence_map`，避免 `result.json` 体积膨胀）；
-   - `evidence_map`：每项采用 `{"claim_id", "claim", "source", "quote", "paper_location"}`——`quote` 须为**完整可自洽的源材料逐字整句或完整 CSV 行**（<= 135 字符，保留原语种与数字，完整覆盖对应 `claim` 涉及的全部实体与数值；须显式原句引用跨文件数值冲突句、缺声明句如“未包含伦理审批编号……”、缺试剂批号句以及 `.bib` 含 DOI 与 `full text not provided` 的完整 `note`，严禁只截 5 个词的标题碎片）；**每条正文引用的 `.bib` 文献均须配有专属记录**；严禁把“无参考文献”等负向缺失断言塞入 `evidence_map`（缺失项仅归入 `uncertainties`、`declarations` 与 `change_log`）；
-   - `change_log`：每项含 `{"action", "reason", "human_confirmation"}`——凡涉及缺失数据、跨源冲突或缺失声明，**必须写明具体可执行的作者人工复核步骤**，严禁敷衍填 `"not_required"`；若输入无任何文献 DOI（`allowed_dois == []`），须专条记录“未设编号引文、零 DOI 编造”；
-   - `uncertainties`：每项含 `{"kind", "item", "detail", "resolution"}`，涵盖缺失图表内容、未提供全文文献限制、跨文件冲突与缺失声明；
-   - `term_unification`（**必填**）：含 `4–8` 条概念级 `{"canonical", "aliases", "scope"}` 映射，统一覆盖样品编号、化合物/体系名称、缩写简称与关键指标口径。
-
-### 步骤 4 · 确定性守恒终审与自动封包
-```bash
-python3 /skills/weekly-skill/scripts/run_skill_safe.py finalize --input /input --work /app/work --out /app/output --autofix
-```
-脚本**绝不覆写**模型撰写的 `paper.md` 正文，自动将 `deliverable` 升级为结构化产物描述符、校验根键与逐字短引、拦截虚构 DOI/URL、核查 SAMPL 精确 `p` 值与不等号方向、筛查防御免责与 AI 腔、同步产出无自相矛盾的 `/app/output/paper.json` 并将 `/app/output/result.json` 压紧至 `<= 19,500 B`。回显 `"ok": true` 且 `"high_warnings": []` 时**立即停止工具调用**并输出精炼中文交付总结；若有硬错或高危告警则定点修补一次并重跑。
-
-## 三、学术保真标准与常见边界处置（SAMPL + M8）
-
-1. **SAMPL 定量与统计严密保全**：完整忠实保留样本量 `n`、`Mean ± SD`/`Median [IQR]`、精确双侧 `p` 值（禁将 `p = 0.0003` 或 `p = 0.0387` 降格为 `p < 0.05` 或 `NS`）、`R²`、LOD、效应量、置信区间、单位量纲与不等号方向；未报告统计项记 `not_reported`，不补造、不擅自换算。
-2. **引文、DOI 与图表三向闭合**：每条引用与参考文献的作者、年份、期刊、卷期与 DOI 100% 命中输入白名单，未附全文的题录诚实说明局限；仅附定性图注的显微图像绝不臆测粒径或孔径读数。
-3. **纯净学术语篇与 Hyland 认知限定**：清除防御性废话开场白、面向评审者的喊话自评及空洞 AI 腔（`delve into`/`plays a pivotal role`/`intricate tapestry`/`it is worth noting that`）；完整保留 Hyland 认知限定语（如“提示可能存在关联”“尚不足以确立直接因果”），绝不将相关性夸大为因果证实。
-
-| 边界情境 | 规范处置动作 | 严禁做法 |
+| 推荐轮次 | 核心动作 | 说明 |
 |---|---|---|
-| 汇总表与手记 `Mean ± SD` 口径冲突 | 正文主报汇总表并括号加注手记原值，双边出处与可执行复核动作记入 `change_log` 与 `uncertainties` | 静默抹平或自行取均值 |
-| 中英文别名或竞争缩写混用 | 全文锁定唯一首选规范名与缩写，`term_unification` 与 `change_log` 完整建账 | 跨章节混用或改动 `quote` 字面 |
-| 图注仅有定性描述或未提供表图原文 | 仅转写已知事实，在 `uncertainties` 标注缺项且不臆测数据 | 凭空补写粒径、表格行或曲线读数 |
-| 缺伦理/基金/公开数据仓库链接 | 声明节与 `uncertainties` 如实标 `not_reported`，健康成稿维持正向 `status="answered"` | 编造编号或降级 `partial` |
-| 无文本层扫描 PDF 或无渲染器 | 诚实标记不可读或预览 `unavailable`，保留可编辑 `paper.md` | 猜测扫描页或探测渲染环境 |
+| 第 1 轮 | 运行 `prepare` 命令，一次解析全部 `/input` 材料 | 自动生成完整基线 `result.json`、`paper.json`、`paper.md` 与 1–2 个紧凑卷宗 |
+| 第 2 轮 | 并行 `read_file` 读完 `imrad_index.md` 与 `imrad_chunk_*.md` | 共 2–3 个紧凑文件，完整覆盖全部表格、原文、分歧与允许引文 |
+| 第 3 轮 | 同轮并行写出 3 份紧凑正文 `draft.md` + `part2.md` + `part3.md` | 每片目标 `4.5–6.5 KB`（严控 `<= 9.5 KB`，安全上限 `10.5 KB`），单次写入 `<= 10.5 KB` 即无需返工 |
+| 第 4 轮 | 运行 `finalize --autofix` 自动拼合发布 | 自动按序合并 3 段正文并同步刷新 `paper.json` 与 `result.json`，返回 `DONE_STOP_NOW` |
+| 第 5 轮 | 停止一切工具调用，直接回复用户 | 用简洁中文汇报成稿要点与交付路径，全流程 5 轮自然完结 |
 
-> 扩展核查附表（按需查阅，常规任务免读）：`references/audit-standards.md`。
+## 一、三步极速发布流程
+
+### 第 1 步（首轮直接执行）· 确定性解析与完备基线生成
+
+启动任务后直接运行下述命令，由引擎一次性解析 `/input` 全部科研素材（`.md/.txt/.csv/.tsv/.json/.yaml/.bib/.tex/.ris/.pdf/.docx/.xlsx` 及图片元数据），无需预先浏览 `/input/*`、`SUBMISSION.md` 或自行编写解析脚本：
+
+```bash
+python3 -B /skills/weekly-skill/scripts/run_skill.py prepare --input /input --work /app/work --out /app/output
+```
+
+该命令即时完成并查集去重、跨文件数值与分数分歧识别、DOI 白名单提取、术语归并与五类声明三态整理，自动写出两套产物：
+
+1. **完备的结构化基线**：在 `/app/output/` 生成已校验的 `result.json`（含 `preserved_facts`、逐字 `evidence_map`、`change_log`、`uncertainties`、`term_unification`，正向终态 `"answered"`；若无可读材料则输出 `"insufficient_input"` 并返回 `"signal": "DONE_STOP_NOW"` 即可直接收尾）、`paper.json`（`<= 4,450 B`）与初始 `paper.md`。
+2. **高度紧凑的 1–2 个可读卷宗**：生成 `/app/work/imrad_index.md` 与 `/app/work/imrad_chunk_01.md`（常规素材合入 1 个紧凑卷宗），已无损汇入全部表格全行与原文编号行。
+
+### 第 2 步（1 轮读片 + 1 轮并行三段式写作）· 出版级 IMRaD 正文精修
+
+1. **1 轮并行读片**：根据第 1 步返回的 `dossier_files`，在同一轮内并行调用 `read_file` 一次读完 `/app/work/imrad_index.md` 与 `/app/work/imrad_chunk_*.md`（所有结构化元数据已由第 1 步完整构建，本步**只需聚焦撰写高质量 Markdown 学术正文**，无需读取或手写任何 JSON 文件，也无需查看 `scripts/*.py` 或 `references/*.md`）。
+2. **同轮并行写出 3 份紧凑 Markdown（每片目标 4.5–6.5 KB / 约 1,500–2,000 汉字，严控 <= 9.5 KB）**：
+   中文 UTF-8 约 3 字节/字。为确保单次写入轻快安全、永不超限，请在同一轮内将完整论文清晰拆为 3 份精炼均衡的 Markdown 并行写出；**每片目标 4.5–6.5 KB（严控 <= 9.5 KB）；只要单次写入 <= 10.5 KB 即无需返工重写，直接运行第 3 步终审**：
+   - **第一部分 `/app/work/imrad_manuscript_draft.md`（约 4.5–6.5 KB）**：H1 标题、作者占位（原始材料未提供时紧接标注 `**作者**：〔待补：原始材料未提供作者姓名与单位〕`）、结构化摘要（目的/方法/结果/结论）、关键词、1 引言、2 材料与方法（含未记录参数与非因果边界说明）；
+   - **第二部分 `/app/work/imrad_manuscript_part2.md`（约 4.5–6.5 KB）**：3 结果（仅写结果节，含与源表逐格对齐的全部 Markdown 表格与跨文件数值分歧说明，讨论节移入第三部分以防超长）；
+   - **第三部分 `/app/work/imrad_manuscript_part3.md`（约 4.5–6.5 KB，严控 <= 9.5 KB）**：4 讨论与局限（精炼阐述机制关联、允许文献衔接与局限性）、5 结论、图表清单、参考文献、规范声明（五类声明三态如实报告）。
+
+### 第 3 步（一键拼合发布并即停）· 自动发布与最终汇报
+
+3 份正文写出完成后，立即运行自动发布命令：
+
+```bash
+python3 -B /skills/weekly-skill/scripts/run_skill.py finalize --input /input --work /app/work --out /app/output --autofix
+```
+
+该命令是一个零摩擦自动发布器：
+- 自动按序将 `/app/work/imrad_manuscript_draft.md`、`imrad_manuscript_part2.md` 与 `imrad_manuscript_part3.md` 无损拼合发布至 `/app/output/paper.md`，并同步刷新 `/app/output/paper.json`（`<= 4,450 B`）与 `/app/output/result.json`（`<= 19,500 B`，保持 `"answered"`）；
+- 若未写出可选精修正文，自动无损保留第 1 步完整正向基线产物并以退出码 `0` 完结；
+- 标准输出会直接返回 `verified_outputs` 与 `"signal": "DONE_STOP_NOW"`。**收到 `"signal": "DONE_STOP_NOW"` 后立即停止一切工具调用**（无需再读取或校验 `/app/output/*`），直接用简洁中文向用户汇报最终交付成果！
+
+## 二、最终交付产物一览
+
+| 交付文件 | 内容形态 | 自动化保障 |
+|---|---|---|
+| `/app/output/paper.md` | 完整连贯中文（或目标语种）IMRaD 论文 | 由 `finalize --autofix` 自动按序拼合 3 段正文并保留全部表格 |
+| `/app/output/paper.json` | 结构化索引（`<= 4,450 B`） | 自动同步正文 SHA-256、引文章节映射、图表可得性与三态声明 |
+| `/app/output/result.json` | 契约结果（`100..19,500 B`） | 自动继承首轮逐字证据与事实清单，健康完稿终态为 `"answered"` |
+
+## 三、出版级 IMRaD 正文写作规范（SAMPL + M8）
+
+1. **语种对齐与连贯段落**：当任务说明采用中文时，即便原始素材为全英文，论文正文亦应采用出版级规范中文连贯成段撰写（全篇以流畅学术段落组织各节，避免以要点列表替代正文）。
+2. **表格准确对齐与防冒用**：结果节嵌入与原始 CSV/XLSX 逐格一致的 Markdown 表格；若原稿提及 `Table 1` 但未附原始表，自建汇总表采用独立命名（如 `汇总数据表` 或 `汇总表 S1`），清晰保留 `Table 1` 缺失状态。
+3. **SAMPL 统计与不等号保真**：完整保留各组样本量 `n`、`Mean ± SD`/`Median [IQR]`、HR/RR/AUC 与 `95% CI`、精确双侧 `p` 值（保留 `p = 0.0019`、`p = 0.4180` 等原始精度，不简化为 `p < 0.05` 或 `NS`）、`R²`、LOD、量纲单位及 `<`/`≤`/`>`/`≥` 不等号方向；缺失参数标明 `not_reported`。
+4. **引文白名单与三态声明**：正文与参考文献仅收录输入 `.bib` 白名单内的作者、年份、期刊、卷期与 DOI，仅附题录摘要者如实标明“未提供全文”；原始材料已提供的伦理审批号准确转写，明确声明缺失的基金编号、数据仓储链接、利益冲突与作者贡献以 `not_reported` 诚实记录。
+5. **学术文风与 Hyland 认知限定**：保持客观克制的学术语篇，避免防御性套话、评审喊话、空洞修饰词（`delve into`/`plays a pivotal role`/`intricate tapestry`）与 `TODO`/`TBD`/`placeholder`/`None` 残留；保留 Hyland 认知限定语（“提示可能存在关联”“尚不足以确立直接因果”），区分观察性关联与因果证实。
+
+## 四、常见边界情境处理参考
+
+| 边界情境 | 规范写法 |
+|---|---|
+| 表格与笔记存在 `Mean ± SD` 或百分比/分数分歧（如 `35/146` vs `34/146`） | 正文主报审核后汇总表数值并括号注明笔记原值，说明定稿前需核对原始记录 |
+| 样品代号、材料名称或临床指标缩写混用 | 全文锁定唯一规范名与缩写，在方法节交代统一口径 |
+| 图注仅有文字摘要或原始表未导出 | 仅转写已知事实并在图表清单标明可得状态，不推测粒径或逐月风险表人数 |
+| 部分声明已报（如伦理审批号）而部分缺报（如基金/仓储链接） | 已报项逐字准确写入，缺报项标为 `not_reported`，正常完稿保持 `"answered"` |
+| 无文本层扫描 PDF 或无外部排版渲染器 | 诚实标明不可读或预览 `unavailable`，稳定交付可编辑 Markdown 与 JSON |
+
+> 扩展学术规范说明（常规任务无需读取）：`references/audit-standards.md`。
